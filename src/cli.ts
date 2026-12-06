@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createClient, type ProjectSaveArgs, type VibecodiumClient } from './client/index.js';
 import { ControlPlane } from './server/control-plane.js';
 import { runAttachCommand, type AttachProcess, type AttachSpawner } from './cli-attach.js';
-import { openAndAttach, runOmpCommand, runOpenCommand } from './cli-omp.js';
+import { openAndAttach, runOmpCommand, runOpenCommand, terminalIdentity } from './cli-omp.js';
 import { runListCommand } from './cli-list.js';
 
 export type { AttachProcess, AttachSpawner };
@@ -133,7 +133,7 @@ async function runSessionCommand(client: VibecodiumClient, args: string[]): Prom
       usage();
       return;
     }
-    printJson(await client.openSession({ ...parsed, source: 'cli' }));
+    printJson(await client.openSession({ ...parsed, source: 'cli', ...terminalIdentity() }));
     return;
   }
   if (subcommand === 'resume' && args.length >= 4) {

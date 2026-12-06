@@ -10,6 +10,17 @@ export interface SessionOpenArgs {
   readonly model?: string;
   readonly origin?: SessionOrigin;
   readonly source?: SessionSource;
+  /**
+   * Terminal identity of the opener (lowercased TERM/COLORTERM/LANG env names).
+   * Forwarded into the substrate session environ at creation (#122); when
+   * absent the substrate falls back to xterm-256color/truecolor/en_US.UTF-8.
+   */
+  readonly term?: string;
+  readonly colorterm?: string;
+  readonly lang?: string;
+  /** Opener's pty size; applied to the abduco session via MSG_RESIZE (#122). */
+  readonly cols?: number;
+  readonly rows?: number;
 }
 
 export interface SessionOpenResult {

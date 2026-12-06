@@ -1,7 +1,3 @@
-import { mkdir } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { sessionStorageRootFromEnvironment } from '../session/session-storage.js';
 import type { EventKind, EventPayload } from '../contracts/events.js';
 import type { SubsystemContext } from '../contracts/subsystem.js';
 import type {
@@ -10,7 +6,6 @@ import type {
   SubstrateClient,
   SubstrateKey,
 } from '../contracts/substrate-contract.js';
-import type { ProviderSession, ProviderSessionRef } from '../contracts/provider-contract.js';
 import { discoverTranscript, harnessRefFromTranscriptPath } from '../session/transcript-ref.js';
 import {
   createSessionWithAdoption,
@@ -18,12 +13,15 @@ import {
   verifyRelaunchLiveness,
   type RelaunchLivenessResult,
 } from '../session/relaunch-liveness.js';
-import { providerByName } from '../provider/provider.js';
 import {
   SessionTranscriptTailer,
   type SessionTranscriptActivity,
 } from '../session/transcript-tailer.js';
 import type { OmpSessionExitRecord } from '../session/omp-record-parser.js';
+import {
+  terminalCreateOptions,
+  type SessionTerminalIdentity,
+} from '../session/terminal-identity.js';
 
 export interface StartWorkerMessage {
   readonly type: 'start';
@@ -80,6 +78,8 @@ export interface PersistentSessionWorkerOptions {
   readonly harnessRef?: string;
   readonly cwd?: string;
   readonly model?: string;
+  /** Opener terminal identity, forwarded to the substrate environ (#122). */
+  readonly terminal?: SessionTerminalIdentity;
   readonly append: SubsystemContext['append'];
   readonly now?: () => number;
   readonly startAtEnd?: boolean;
@@ -104,6 +104,7 @@ export class PersistentSessionWorker {
   private readonly configuredHarnessRef: string | undefined;
   private readonly cwd: string | undefined;
   private readonly model: string | undefined;
+  private readonly terminal: SessionTerminalIdentity | undefined;
   private readonly append: SubsystemContext['append'];
   private readonly now: (() => number) | undefined;
   private readonly startAtEnd: boolean;
@@ -134,6 +135,7 @@ export class PersistentSessionWorker {
     this.configuredHarnessRef = options.harnessRef;
     this.cwd = options.cwd;
     this.model = options.model;
+    this.terminal = options.terminal;
     this.append = options.append;
     this.now = options.now;
     this.startAtEnd = options.startAtEnd ?? false;
@@ -196,7 +198,7 @@ export class PersistentSessionWorker {
         storageDir: this.storageDir,
         transcriptPath: this.transcriptPath,
       }),
-      this.cwd === undefined ? undefined : { cwd: this.cwd },
+      terminalCreateOptions(this.terminal ?? {}, this.cwd),
     );
     if (!created.live) throw new Error(`substrate session did not start: ${this.substrateName}`);
     this.busy = prompt !== undefined;
@@ -324,176 +326,5 @@ export class PersistentSessionWorker {
     this.started = false;
   }
 }
-interface ConversationState {
-  readonly session_id: string;
-  readonly stream_id: string;
-  readonly provider: ProviderSessionRef;
-  readonly cwd?: string;
-  readonly storageDir?: string;
-  turn: number;
-  currentSession: ProviderSession | undefined;
-  stopping: boolean;
-  turnChain: Promise<void>;
-  stopPromise: Promise<void> | undefined;
-}
-function send(message: WorkerOutputMessage): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!process.send) {
-      reject(new Error('session worker IPC is unavailable'));
-      return;
-    }
-    process.send(message, (error) => (error ? reject(error) : resolve()));
-  });
-}
 
-async function runTurn(
-  state: ConversationState,
-  prompt: string,
-  resume: boolean,
-  turn: number,
-  resumeRef?: string,
-): Promise<void> {
-  let session: ProviderSession | undefined;
-  try {
-    session = await state.provider.spawn({
-      sessionId: state.session_id,
-      prompt,
-      ...(state.cwd === undefined ? {} : { cwd: state.cwd }),
-      ...(state.storageDir === undefined ? {} : { storageDir: state.storageDir }),
-      resume,
-      ...(resumeRef === undefined ? {} : { resumeRef }),
-    });
-    state.currentSession = session;
-    if (state.stopping) {
-      await state.provider.stop(session);
-      return;
-    }
-    for await (const chunk of state.provider.stream(session)) {
-      if (!chunk.text.trim()) continue;
-      await send({
-        type: 'event',
-        stream_id: state.stream_id,
-        event_type: 'session_output',
-        payload: {
-          session_id: state.session_id,
-          index: chunk.index,
-          text: chunk.text,
-        },
-      });
-    }
-    await state.provider.stop(session);
-    if (state.stopping) return;
-    await send({
-      type: 'event',
-      stream_id: state.stream_id,
-      event_type: 'turn_complete',
-      payload: { session_id: state.session_id, turn },
-    });
-  } catch (error) {
-    if (session && !session.stopped) {
-      try {
-        await state.provider.stop(session);
-      } catch {
-        // Preserve the original turn failure.
-      }
-    }
-    if (state.stopping) return;
-    try {
-      await send({
-        type: 'error',
-        stream_id: state.stream_id,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    } catch {
-      // The parent may have stopped and disconnected while the turn failed.
-    }
-  } finally {
-    if (state.currentSession === session) state.currentSession = undefined;
-  }
-}
-
-export function startSessionWorker(): void {
-  let state: ConversationState | undefined;
-  process.on('message', (message: WorkerMessage) => {
-    if (!message) return;
-    if (message.type === 'start') {
-      if (state) return;
-      let provider: ProviderSessionRef;
-      try {
-        provider = providerByName(message.provider);
-      } catch (error) {
-        void send({
-          type: 'error',
-          stream_id: message.stream_id,
-          message: error instanceof Error ? error.message : String(error),
-        }).catch(() => undefined);
-        return;
-      }
-      const storageDir =
-        message.storageDir ??
-        (message.resumeRef === undefined
-          ? path.join(sessionStorageRootFromEnvironment(), message.session_id)
-          : undefined);
-      state = {
-        session_id: message.session_id,
-        stream_id: message.stream_id,
-        provider,
-        ...(message.cwd === undefined ? {} : { cwd: message.cwd }),
-        ...(storageDir === undefined ? {} : { storageDir }),
-        turn: 1,
-        stopping: false,
-        turnChain: Promise.resolve(),
-        currentSession: undefined,
-        stopPromise: undefined,
-      };
-      state.turnChain = (
-        storageDir === undefined ? Promise.resolve() : mkdir(storageDir, { recursive: true })
-      )
-        .then(() => runTurn(state!, message.prompt, false, 1, message.resumeRef))
-        .catch(async (error: unknown) => {
-          if (state?.stopping) return;
-          try {
-            await send({
-              type: 'error',
-              stream_id: message.stream_id,
-              message: error instanceof Error ? error.message : String(error),
-            });
-          } catch {
-            // The parent may have stopped and disconnected while starting.
-          }
-        });
-      return;
-    }
-    if (!state) return;
-    if (message.type === 'turn') {
-      if (state.stopping) return;
-      const turn = ++state.turn;
-      state.turnChain = state.turnChain.then(() => runTurn(state!, message.prompt, true, turn));
-      return;
-    }
-    if (state.stopping || state.stopPromise) return;
-    state.stopping = true;
-    const currentSession = state.currentSession;
-    state.stopPromise = (async () => {
-      if (currentSession) {
-        try {
-          await state!.provider.stop(currentSession);
-        } catch {
-          // Stopping is best effort; the parent owns the terminal event.
-        }
-      }
-      await state!.turnChain.catch(() => undefined);
-      try {
-        await send({ type: 'done', stream_id: message.stream_id });
-      } catch {
-        // The parent has already disconnected.
-      }
-      if (process.connected) process.disconnect();
-    })();
-  });
-}
-
-const isEntryPoint = process.argv[1]
-  ? path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-  : false;
-if (isEntryPoint) startSessionWorker();
+export { startSessionWorker } from './session-fork-worker.js';

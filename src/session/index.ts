@@ -91,8 +91,8 @@ export class SessionSubsystem implements Subsystem {
   private readonly reaperIntervalMs: number | undefined;
   private readonly now: () => Date;
   public constructor(options: SessionSubsystemOptions = {}) {
-    this.workerPath =
-      options.workerPath ?? fileURLToPath(new URL('../server/session-worker.js', import.meta.url));
+    const forkWorkerUrl = new URL('../server/session-fork-worker.js', import.meta.url);
+    this.workerPath = options.workerPath ?? fileURLToPath(forkWorkerUrl);
     this.forkProcess = options.fork ?? nodeFork;
     this.idFactory = options.idFactory ?? randomUUID;
     this.sessionStorageRoot = options.sessionStorageRoot ?? sessionStorageRootFromEnvironment();

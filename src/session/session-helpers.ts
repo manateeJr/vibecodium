@@ -84,6 +84,25 @@ export function sessionOpenArgs(command: unknown): SessionOpenArgs {
     value.source !== 'api'
   )
     throw new Error('source must be pocket, cli, or api');
+  if (value.term !== undefined && (typeof value.term !== 'string' || !value.term.trim()))
+    throw new Error('term must be a non-empty string');
+  if (
+    value.colorterm !== undefined &&
+    (typeof value.colorterm !== 'string' || !value.colorterm.trim())
+  )
+    throw new Error('colorterm must be a non-empty string');
+  if (value.lang !== undefined && (typeof value.lang !== 'string' || !value.lang.trim()))
+    throw new Error('lang must be a non-empty string');
+  if (
+    value.cols !== undefined &&
+    (typeof value.cols !== 'number' || !Number.isInteger(value.cols) || value.cols <= 0)
+  )
+    throw new Error('cols must be a positive integer');
+  if (
+    value.rows !== undefined &&
+    (typeof value.rows !== 'number' || !Number.isInteger(value.rows) || value.rows <= 0)
+  )
+    throw new Error('rows must be a positive integer');
   return {
     provider: value.provider,
     ...(value.prompt === undefined ? {} : { prompt: value.prompt }),
@@ -92,6 +111,11 @@ export function sessionOpenArgs(command: unknown): SessionOpenArgs {
     ...(value.cwd === undefined ? {} : { cwd: value.cwd }),
     ...(value.project === undefined ? {} : { project: value.project }),
     ...(value.model === undefined ? {} : { model: value.model }),
+    ...(value.term === undefined ? {} : { term: value.term }),
+    ...(value.colorterm === undefined ? {} : { colorterm: value.colorterm }),
+    ...(value.lang === undefined ? {} : { lang: value.lang }),
+    ...(value.cols === undefined ? {} : { cols: value.cols }),
+    ...(value.rows === undefined ? {} : { rows: value.rows }),
   };
 }
 export function sessionPinArgs(command: unknown): SessionPinArgs {

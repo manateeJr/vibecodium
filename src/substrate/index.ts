@@ -21,7 +21,14 @@ import {
 import { stopSubstrateScope } from './session-scope.js';
 import { parseSessionListing } from './listing.js';
 import { cleanupDerivedSocketDir } from './socket-dir.js';
+import { applyTerminalEnvDefaults } from './terminal-env.js';
 export { parseSessionListing };
+export {
+  applyTerminalEnvDefaults,
+  DEFAULT_SUBSTRATE_COLORTERM,
+  DEFAULT_SUBSTRATE_LANG,
+  DEFAULT_SUBSTRATE_TERM,
+} from './terminal-env.js';
 export interface AbducoSubstrateClientOptions {
   readonly binaryPath?: string;
   readonly abducoPath?: string;
@@ -170,6 +177,7 @@ export class AbducoSubstrateClient implements SubstrateClient {
 
     const environment = { ...this.environment };
     for (const [key, value] of Object.entries(options.env ?? {})) environment[key] = value;
+    applyTerminalEnvDefaults(environment);
     if (this.socketOptions.socketDir !== undefined)
       environment.ABDUCO_SOCKET_DIR = this.socketOptions.socketDir;
     const useSystemdRun = detectSystemdRun();
@@ -198,6 +206,8 @@ export class AbducoSubstrateClient implements SubstrateClient {
         `abduco failed to create session ${name} (exit ${result.status ?? 'unknown'})`,
       );
     await this.waitForLive(name);
+    // forkpty starts at abduco's 80x25 fallback (creator stdio is ignored);
+    // converge via MSG_RESIZE like every `abduco -a` attach does.
     if (options.cols !== undefined || options.rows !== undefined)
       await this.resize(name, options.rows ?? 25, options.cols ?? 80);
     return { name, live: true };

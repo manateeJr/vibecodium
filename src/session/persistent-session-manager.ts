@@ -25,6 +25,7 @@ import {
   type SessionReapReason,
 } from './idle-reaper.js';
 import { errorMessage, sessionEnsureLiveArgs, sessionSendKeysArgs } from './session-helpers.js';
+import { terminalIdentityFromOpenArgs } from './terminal-identity.js';
 import { isSubstrateSessionLive } from './relaunch-liveness.js';
 import { harnessRefFromTranscriptPath } from './transcript-ref.js';
 import type { SessionTable } from './session-table.js';
@@ -132,6 +133,7 @@ export class PersistentSessionManager {
       ...(resumeRef === undefined ? {} : { harnessRef: resumeRef }),
       ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
       ...(args.model === undefined ? {} : { model: args.model }),
+      terminal: terminalIdentityFromOpenArgs(args),
     });
     return worker.start(args.prompt, resumeRef).then((started) => {
       const record = this.recordFromStart(args.provider, worker, started, 'live');
@@ -203,14 +205,12 @@ export class PersistentSessionManager {
     return this.requireWorker(sessionId).sendKeys(keys);
   }
   public async ensureLiveCommand(command: unknown): Promise<SessionEnsureLiveResult> {
-    const args = sessionEnsureLiveArgs(command);
-    const result = await this.ensureLive(args.session_id);
+    const result = await this.ensureLive(sessionEnsureLiveArgs(command).session_id);
     return { state: result.state, substrate_name: result.substrateName };
   }
   public async sendKeysCommand(command: unknown): Promise<SessionSendKeysResult> {
     const args = sessionSendKeysArgs(command);
-    const sent = await this.sendKeys(args.session_id, args.keys);
-    return { sent };
+    return { sent: await this.sendKeys(args.session_id, args.keys) };
   }
   public async stop(sessionId: string): Promise<void> {
     const worker = this.workers.get(sessionId);
