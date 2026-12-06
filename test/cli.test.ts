@@ -4,6 +4,7 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { createClient, type VibecodiumClient } from '../src/client/index.js';
 import { main, type AttachSpawner } from '../src/cli.js';
 import { filterProjectChoices } from '../src/cli-list.js';
+import { stubTerminalIdentity } from './helpers/terminal-identity.js';
 
 type Request = { readonly name: string; readonly args: unknown };
 type SpawnCall = {
@@ -158,6 +159,7 @@ test('open creates an omp session for the requested path and attaches it', async
     throw new Error(`unexpected command: ${name}`);
   });
   const originalExitCode = process.exitCode;
+  const restoreTerminal = stubTerminalIdentity();
   try {
     await main(['open', '/work/project'], {
       client,
@@ -176,6 +178,9 @@ test('open creates an omp session for the requested path and attaches it', async
         cwd: '/work/project',
         origin: 'operator',
         source: 'cli',
+        term: 'cli-test-term',
+        colorterm: 'cli-test-colorterm',
+        lang: 'cli-test-lang',
       },
     });
     assert.equal('prompt' in (requests[0]!.args as Record<string, unknown>), false);
@@ -185,6 +190,7 @@ test('open creates an omp session for the requested path and attaches it', async
       stdio: 'inherit',
     });
   } finally {
+    restoreTerminal();
     process.exitCode = originalExitCode;
     globalThis.fetch = originalFetch;
   }
@@ -215,6 +221,7 @@ test('omp opens an idle session without a prompt and announces its attach hint',
     if (name === 'session.ensure_live') return { state: 'live', substrate_name: 'substrate-omp' };
     throw new Error(`unexpected command: ${name}`);
   });
+  const restoreTerminal = stubTerminalIdentity();
   try {
     await main(['omp'], { client, spawn: spawnSpy(operations, calls) });
     assert.deepEqual(operations, [
@@ -230,6 +237,9 @@ test('omp opens an idle session without a prompt and announces its attach hint',
         cwd: process.cwd(),
         origin: 'operator',
         source: 'cli',
+        term: 'cli-test-term',
+        colorterm: 'cli-test-colorterm',
+        lang: 'cli-test-lang',
       },
     });
     assert.equal('prompt' in (requests[0]!.args as Record<string, unknown>), false);
@@ -253,9 +263,13 @@ test('omp opens an idle session without a prompt and announces its attach hint',
         origin: 'operator',
         source: 'cli',
         model: 'o4-mini',
+        term: 'cli-test-term',
+        colorterm: 'cli-test-colorterm',
+        lang: 'cli-test-lang',
       },
     });
   } finally {
+    restoreTerminal();
     process.stderr.write = originalStderrWrite;
     process.exitCode = originalExitCode;
     globalThis.fetch = originalFetch;
@@ -283,6 +297,7 @@ test('open --attach uses the current or supplied cwd and announces the session',
     if (name === 'session.ensure_live') return { state: 'live', substrate_name: 'substrate-alias' };
     throw new Error(`unexpected command: ${name}`);
   });
+  const restoreTerminal = stubTerminalIdentity();
   try {
     await main(['open', '--attach', '/work/alias'], {
       client,
@@ -295,6 +310,9 @@ test('open --attach uses the current or supplied cwd and announces the session',
         cwd: '/work/alias',
         origin: 'operator',
         source: 'cli',
+        term: 'cli-test-term',
+        colorterm: 'cli-test-colorterm',
+        lang: 'cli-test-lang',
       },
     });
     assert.equal('prompt' in (requests[0]!.args as Record<string, unknown>), false);
@@ -309,6 +327,7 @@ test('open --attach uses the current or supplied cwd and announces the session',
       'spawn',
     ]);
   } finally {
+    restoreTerminal();
     process.stderr.write = originalStderrWrite;
     process.exitCode = originalExitCode;
     globalThis.fetch = originalFetch;
