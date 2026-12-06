@@ -50,11 +50,25 @@ function runCheck(checkName, command, args, options = {}) {
   const startedAt = new Date();
   let result;
   try {
+    // Git exports GIT_DIR/GIT_WORK_TREE/etc. into hooks; every gate child
+    // inherits them, and GIT_DIR overrides -C/cwd for repo discovery. A test
+    // helper running `git -C <tmp>` then mutates the REAL repo (#123). Scrub.
+    const childEnv = { ...(options.env ?? process.env) };
+    for (const variable of [
+      'GIT_DIR',
+      'GIT_WORK_TREE',
+      'GIT_INDEX_FILE',
+      'GIT_OBJECT_DIRECTORY',
+      'GIT_COMMON_DIR',
+      'GIT_PREFIX',
+    ])
+      delete childEnv[variable];
     result = spawnSync(command, args, {
       cwd: repositoryRoot,
       encoding: 'utf8',
       maxBuffer: 20 * 1024 * 1024,
       ...options,
+      env: childEnv,
     });
   } catch (error) {
     result = {

@@ -91,9 +91,22 @@ async function gitOutput(
   args: readonly string[],
 ): Promise<string | undefined> {
   try {
+    // GIT_DIR (exported into git hooks, hence into the gate) overrides -C for
+    // repo discovery; scrub it so status reads the workspace, not our repo.
+    const env = { ...process.env };
+    for (const variable of [
+      'GIT_DIR',
+      'GIT_WORK_TREE',
+      'GIT_INDEX_FILE',
+      'GIT_OBJECT_DIRECTORY',
+      'GIT_COMMON_DIR',
+      'GIT_PREFIX',
+    ])
+      delete env[variable];
     const { stdout } = await execFileAsync('git', ['-C', workspacePath, ...args], {
       timeout: GIT_TIMEOUT_MS,
       maxBuffer: GIT_MAX_BUFFER,
+      env,
     });
     return stdout.trim();
   } catch {
