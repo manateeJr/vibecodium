@@ -3,7 +3,9 @@ import {
   type SpawnSyncOptions,
   type SpawnSyncReturns,
 } from 'node:child_process';
+import { sendAttachResizePulse } from './attach-resize-pulse.js';
 import type { VibecodiumClient } from './client/index.js';
+import { AbducoSubstrateClient } from './substrate/index.js';
 
 export type AttachProcess = SpawnSyncReturns<Buffer> | ChildProcess;
 export type AttachSpawner = (
@@ -98,10 +100,20 @@ export async function runAttachCommand(
   return true;
 }
 
+export interface AttachSessionOptions {
+  /** Override for tests; production uses the substrate resize pulse. */
+  readonly repaintAfterAttach?: (
+    substrateName: string,
+    socketDir: string | undefined,
+    child: ChildProcess,
+  ) => Promise<void>;
+}
+
 export async function attachSession(
   client: VibecodiumClient,
   session_id: string,
   spawnProcess: AttachSpawner,
+  options: AttachSessionOptions = {},
 ): Promise<void> {
   const info = await client.sessionAttachInfo({ session_id });
   if (info.state === 'closed') throw new Error(`session is closed: ${session_id}`);
@@ -121,7 +133,11 @@ export async function attachSession(
       // A child 'error' racing the repaint wait must not surface as an unhandled
       // rejection; the `await status` below still rethrows it.
       void status.catch(() => undefined);
-      await forceRepaintAfterAttach(client, session_id, child);
+      await (options.repaintAfterAttach ?? forceRepaintAfterAttach)(
+        result.substrate_name,
+        info.socket_dir,
+        child,
+      );
       process.exitCode = await status;
     } finally {
       await stopHeartbeat().catch(() => undefined);
@@ -144,11 +160,20 @@ function waitForChild(child: ChildProcess): Promise<number> {
 }
 
 async function forceRepaintAfterAttach(
-  client: VibecodiumClient,
-  session_id: string,
+  substrateName: string,
+  socketDir: string | undefined,
   child: ChildProcess,
 ): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, 50));
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await client.sessionSendKeys({ session_id, keys: ['ctrl_l'] }).catch(() => undefined);
+  // Never inject keystrokes for repaint: the owner binds Ctrl+L to an omp
+  // speech-to-text macro (#124). A resize pulse over a transient substrate
+  // connection is input the hosted program cannot confuse with typing.
+  const columns = process.stdout.columns;
+  const rows = process.stdout.rows;
+  if (columns === undefined || rows === undefined) return;
+  const substrate = new AbducoSubstrateClient(socketDir === undefined ? {} : { socketDir });
+  try {
+    await sendAttachResizePulse(substrate, substrateName, child, { rows, cols: columns });
+  } finally {
+    substrate.dispose();
+  }
 }

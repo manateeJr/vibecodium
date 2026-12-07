@@ -29,6 +29,9 @@ function spawnChild(child: FakeChild): AttachSpawner {
   return () => asChildProcess(child);
 }
 
+/** Heartbeat tests isolate the lease; the resize repaint is covered separately. */
+const NO_REPAINT = { repaintAfterAttach: async () => undefined };
+
 function fakeLeaseClient(releaseImpl?: () => Promise<{ released: boolean }>): {
   readonly client: VibecodiumClient;
   readonly heartbeatCalls: LeaseCall[];
@@ -79,7 +82,7 @@ test('heartbeat fires on interval while attached, then stops and releases on clo
   try {
     const { client, heartbeatCalls, releaseCalls } = fakeLeaseClient();
     const child = new FakeChild();
-    const pending = attachSession(client, SESSION_ID, spawnChild(child));
+    const pending = attachSession(client, SESSION_ID, spawnChild(child), NO_REPAINT);
     await waitForHeartbeatStart(sigintBaseline);
     assert.equal(heartbeatCalls.length, 0);
     assert.equal(process.listeners('SIGTERM').length, sigtermBaseline + 1);
@@ -111,7 +114,7 @@ test('a failing release never breaks detach', async (t) => {
       throw new Error('lease store down');
     });
     const child = new FakeChild();
-    const pending = attachSession(client, SESSION_ID, spawnChild(child));
+    const pending = attachSession(client, SESSION_ID, spawnChild(child), NO_REPAINT);
     await flushTasks();
     child.exitCode = 0;
     child.emit('close', 0, null);
@@ -132,7 +135,7 @@ test('child error still releases and preserves the original error', async (t) =>
       throw new Error('lease store down');
     });
     const child = new FakeChild();
-    const pending = attachSession(client, SESSION_ID, spawnChild(child));
+    const pending = attachSession(client, SESSION_ID, spawnChild(child), NO_REPAINT);
     await flushTasks();
     child.emit('error', new Error('abduco vanished'));
     await assert.rejects(pending, /abduco vanished/);
@@ -158,7 +161,7 @@ test('SIGINT releases the lease once and re-raises the signal', async (t) => {
     const sigintBefore = new Set(process.listeners('SIGINT'));
     const { client, heartbeatCalls, releaseCalls } = fakeLeaseClient();
     const child = new FakeChild();
-    const pending = attachSession(client, SESSION_ID, spawnChild(child));
+    const pending = attachSession(client, SESSION_ID, spawnChild(child), NO_REPAINT);
     await flushTasks();
     const added = process.listeners('SIGINT').filter((listener) => !sigintBefore.has(listener));
     assert.equal(added.length, 1);
@@ -202,7 +205,7 @@ test('attach works when lease methods are absent (pre-Lane-A client)', async (t)
       sessionSendKeys: async () => ({}),
     } as unknown as VibecodiumClient;
     const child = new FakeChild();
-    const pending = attachSession(client, SESSION_ID, spawnChild(child));
+    const pending = attachSession(client, SESSION_ID, spawnChild(child), NO_REPAINT);
     await flushTasks();
     t.mock.timers.tick(60_000);
     child.exitCode = 0;

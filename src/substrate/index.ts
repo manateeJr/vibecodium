@@ -209,7 +209,7 @@ export class AbducoSubstrateClient implements SubstrateClient {
     // forkpty starts at abduco's 80x25 fallback (creator stdio is ignored);
     // converge via MSG_RESIZE like every `abduco -a` attach does.
     if (options.cols !== undefined || options.rows !== undefined)
-      await this.resize(name, options.rows ?? 25, options.cols ?? 80);
+      await this.sendResize(name, options.rows ?? 25, options.cols ?? 80);
     return { name, live: true };
   }
 
@@ -269,6 +269,17 @@ export class AbducoSubstrateClient implements SubstrateClient {
 
   public async sendKey(name: string, key: SubstrateKey): Promise<void> {
     await this.write(name, KEY_BYTES[key]);
+  }
+
+  /** Resize over a transient connection (server only honors the head client). */
+  public async sendResize(name: string, rows: number, cols: number): Promise<void> {
+    validateSessionName(name);
+    const connection = await this.openSessionConnection(name, {});
+    try {
+      await connection.send(MESSAGE_TYPES.resize, encodeResize(rows, cols));
+    } finally {
+      await connection.close();
+    }
   }
 
   public onOutput(listener: SubstrateOutputListener): () => void {
@@ -433,15 +444,6 @@ export class AbducoSubstrateClient implements SubstrateClient {
         }
         connection = await this.connectionFor(state);
       }
-    }
-  }
-
-  private async resize(name: string, rows: number, cols: number): Promise<void> {
-    const connection = await this.openSessionConnection(name, {});
-    try {
-      await connection.send(MESSAGE_TYPES.resize, encodeResize(rows, cols));
-    } finally {
-      await connection.close();
     }
   }
 
